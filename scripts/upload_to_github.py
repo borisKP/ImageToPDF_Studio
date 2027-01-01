@@ -128,9 +128,11 @@ def main():
         print(f"标签 {tag} 已存在，跳过")
     else:
         git(["tag", tag])
-    # 一次性 URL 携带 Token 推送；不把 Token 写进 remote / .git/config / 任何文件
+    # 一次性 URL 携带 Token 推送；不把 Token 写进 remote / .git/config / 任何文件。
+    # 注意：不能用 -u（--set-upstream）——那会把带 Token 的完整 URL 写进
+    # .git/config 的 branch.main.remote，造成 Token 落盘泄露。
     remote = f"https://{OWNER}:{urllib.parse.quote(token, safe='')}@github.com/{OWNER}/{REPO}.git"
-    git(["push", "-u", remote, "main"])
+    git(["push", remote, "main"])
     git(["push", remote, tag])
     print("源码与标签已推送")
 

@@ -2,6 +2,19 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与语义化版本。
 
+## [1.11] - 2027-01-01
+
+### Security
+- `archive.py` ZIP 解压改为流式读取（`_read_capped`）：按实际字节限制单文件 100 MB，不再依赖可伪造的头部声明大小，防止解压炸弹把内容整包读进内存。
+- `archive.py` 7Z 解压前按条目声明大小预检查：单文件 100 MB 与总量上限超限时直接拒绝（原先 `z.extract()` 绕过全部限制，解压完才检查，磁盘可能已写满）。
+- `scripts/upload_to_github.py`：去掉 `git push -u` —— 它会把携带 Token 的完整 URL 写进 `.git/config` 的 `branch.main.remote`，造成 Token 落盘。
+- 新增 `tests/_adversarial_check.py`：路径穿越 ZIP（已被 `_safe_name` 拦截）与字节级伪造声明大小的解压炸弹回归检查。
+
+### Fixed
+- 取消转换不再弹「生成失败」错误框：`core.convert` 改抛专用 `ConvertCancelled` 异常，界面静默结束并显示「已取消」。
+- 转换进行中关闭窗口：先请求取消并等待线程退出（最多 10 秒），避免销毁运行中的 QThread 导致崩溃。
+- 详情视图 / 预览列表的右键菜单坐标错误（`customContextMenuRequested` 的 pos 本就是 viewport 坐标，原代码二次换算导致菜单偏移），统一改用 `viewport().mapToGlobal(pos)`。
+
 ## [1.10] - 2026-11-20
 
 ### Fixed

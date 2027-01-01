@@ -31,10 +31,10 @@ import theme
 from i18n import tr
 
 APP_NAME = "ImageToPDF Studio"
-APP_VER = "1.10"
+APP_VER = "1.11"
 LICENSE_NAME = "MIT License"
 PROJECT_URL = "https://github.com/borisKP/ImageToPDF_Studio"
-BUILD_DATE = "2026-11-19"
+BUILD_DATE = "2027-01-01"
 
 
 def resource_path(rel: str) -> str:
@@ -102,6 +102,7 @@ class ConvertWorker(QThread):
     progressed = Signal(int, int, str)
     succeeded = Signal(dict)
     failed = Signal(str)
+    cancelled = Signal()
 
     def __init__(self, paths, out_path, settings):
         super().__init__()
@@ -121,6 +122,8 @@ class ConvertWorker(QThread):
                 should_cancel=lambda: self._cancel,
             )
             self.succeeded.emit(result)
+        except core.ConvertCancelled:
+            self.cancelled.emit()
         except Exception as e:
             self.failed.emit(f"{e}\n\n{traceback.format_exc(limit=3)}")
 
@@ -1276,6 +1279,10 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def closeEvent(self, event):
+        # 若转换线程仍在运行，先请求取消并等待退出，避免销毁运行中的 QThread 崩溃
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.cancel()
+            self.worker.wait(10000)
         for d in self.temp_dirs:
             try:
                 shutil.rmtree(d, ignore_errors=True)
@@ -1404,16 +1411,15 @@ class MainWindow(QMainWindow):
         self.set_order(paths)
 
     def show_context_menu(self, pos):
-        self._build_context_menu(self.lst.itemAt(pos), self.lst.mapToGlobal(pos))
+        # customContextMenuRequested 的 pos 是 viewport 坐标
+        self._build_context_menu(self.lst.itemAt(pos), self.lst.viewport().mapToGlobal(pos))
 
     def show_detail_context_menu(self, pos):
         self.on_detail_selection()
-        vpos = self.detail.viewport().mapFrom(self.detail, pos)
-        row = self.detail.indexAt(vpos).row()
+        row = self.detail.indexAt(pos).row()
         if row < 0:
             return
-        self._build_context_menu(self.lst.item(row),
-                                 self.detail.viewport().mapToGlobal(vpos))
+        self._build_context_menu(self.lst.item(row), self.detail.viewport().mapToGlobal(pos))
 
     def on_detail_double_clicked(self, idx):
         it = self.lst.item(idx.row())
@@ -1576,6 +1582,7 @@ class MainWindow(QMainWindow):
         self.worker.progressed.connect(self.on_progress)
         self.worker.succeeded.connect(self.on_success)
         self.worker.failed.connect(self.on_failure)
+        self.worker.cancelled.connect(self.on_cancelled)
         self.prog.setVisible(True)
         self.prog.setRange(0, len(paths))
         self.prog.setValue(0)
@@ -1593,6 +1600,10 @@ class MainWindow(QMainWindow):
         if self.worker:
             self.worker.cancel()
             self.status.setText(tr("正在取消 …"))
+
+    def on_cancelled(self):
+        self._finish_ui()
+        self.status.setText(tr("已取消"))
 
     def on_failure(self, text):
         self._finish_ui()

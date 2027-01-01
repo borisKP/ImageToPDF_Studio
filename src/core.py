@@ -454,12 +454,16 @@ def compute_page_size(w: int, h: int, dpi, st: ConvertSettings):
 
 # ---------------------------------------------------------------- 主流程
 
+class ConvertCancelled(RuntimeError):
+    """用户主动取消转换（区别于真实失败，UI 不应弹错误框）。"""
+
+
 def convert(paths, out_path: str, st: ConvertSettings,
             progress: Callable[[int, int, str], None] | None = None,
             should_cancel: Callable[[], bool] | None = None):
     """
     生成 PDF。返回统计字典。
-    progress(done, total, message)；should_cancel() 返回 True 时中止（抛出 RuntimeError）。
+    progress(done, total, message)；should_cancel() 返回 True 时中止（抛出 ConvertCancelled）。
     """
     total = len(paths)
     if not total:
@@ -478,7 +482,7 @@ def convert(paths, out_path: str, st: ConvertSettings,
     try:
         for idx, path in enumerate(paths):
             if should_cancel and should_cancel():
-                raise RuntimeError("已取消")
+                raise ConvertCancelled("已取消")
             name = os.path.basename(path)
             if progress:
                 progress(idx, total, f"处理 {idx + 1}/{total}：{name}")

@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
@@ -131,6 +132,24 @@ def _map_error(e: Exception, password: str | None):
     raise ArchiveError(f"解压失败：{e}") from e
 
 
+def _read_capped(zf, info, cap: int) -> bytes | None:
+    """流式读取一个 ZIP 条目，内存占用不超过 cap。
+
+    不信任头部声明的 file_size（可伪造）——以实际读到的字节为准。
+    超过 cap 返回 None（跳过该文件），绝不把炸弹整包读进内存。
+    """
+    buf = io.BytesIO()
+    with zf.open(info) as f:
+        while True:
+            chunk = f.read(256 * 1024)
+            if not chunk:
+                break
+            if buf.tell() + len(chunk) > cap:
+                return None
+            buf.write(chunk)
+    return buf.getvalue()
+
+
 def _extract_zip(path: str, sink: _Sink, password: str | None,
                  progress: Callable | None):
     # AES 加密的 ZIP 必须用 AESZipFile 打开；普通 ZipFile 会在解密阶段报 Bad password。
@@ -147,14 +166,20 @@ def _extract_zip(path: str, sink: _Sink, password: str | None,
             z.setpassword(pwd)
         infos = [i for i in z.infolist() if not i.is_dir() and _is_image_name(i.filename)]
         for idx, info in enumerate(infos[:MAX_FILES]):
+            # 流式读取并按实际字节限制单文件体积（头部声明可伪造，仅作快速跳过）
             if info.file_size > MAX_FILE_BYTES:
                 continue
             try:
-                data = z.read(info)
+                data = _read_capped(z, info, MAX_FILE_BYTES)
             except RuntimeError as e:
                 _map_error(e, password)
             except Exception as e:
                 _map_error(e, password)
+            if data is None:
+                # 实际解压超过单文件上限（解压炸弹）：跳过该文件，不写入
+                if progress:
+                    progress(idx + 1, len(infos), info.filename)
+                continue
             sink.write(data, info.filename)
             if progress:
                 progress(idx + 1, len(infos), info.filename)
@@ -165,10 +190,23 @@ def _extract_7z(path: str, sink: _Sink, password: str | None,
     import py7zr
     try:
         with py7zr.SevenZipFile(path, "r", password=password) as z:
-            names = [n for n in z.getnames()
-                     if _is_image_name(n)
-                     and ".." not in n.replace("\\", "/").split("/")]
-            names = names[:MAX_FILES]
+            infos = z.list()
+            names, total_declared = [], 0
+            for f in infos:
+                if not _is_image_name(f.filename):
+                    continue
+                if ".." in f.filename.replace("\\", "/").split("/"):
+                    continue
+                if f.uncompressed > MAX_FILE_BYTES:
+                    continue
+                names.append(f.filename)
+                total_declared += f.uncompressed
+                if len(names) >= MAX_FILES:
+                    break
+            if sink.limit and total_declared > sink.limit:
+                if not (sink.on_limit and sink.on_limit(total_declared, sink.limit)):
+                    raise LimitExceeded(_limit_message(sink.limit))
+                sink.limit = 0  # 用户选择继续
             # 只解压图片条目；py7zr 会自行处理内部路径安全
             z.extract(path=sink.dest, targets=names)
             if progress:
